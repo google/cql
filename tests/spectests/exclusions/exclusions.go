@@ -222,7 +222,6 @@ func XMLTestFileExclusionDefinitions() map[string]XMLTestFileExclusions {
 				// TODO: b/342061715 - unsupported operators.
 				"After",
 				"Before",
-				"Collapse",
 				"Expand",
 				"Ends",
 				"Except",
@@ -309,6 +308,7 @@ func XMLTestFileExclusionDefinitions() map[string]XMLTestFileExclusions {
 				"TestOnOrBeforeDecimalFalse",
 				"TestOnOrBeforeQuantityTrue",
 				// TODO: b/342064453 - Ambiguous match.
+				"TestCollapseNull",
 				"TestEqualNull",
 				"TestInNullBoundaries",
 			},
