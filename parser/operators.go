@@ -1935,6 +1935,59 @@ func (p *Parser) loadSystemOperators() error {
 			},
 		},
 		{
+			name: "Descendants",
+			operands: [][]types.IType{
+				{types.Any},
+			},
+			model: func() model.IExpression {
+				return &model.Descendants{
+					UnaryExpression: &model.UnaryExpression{
+						Expression: model.ResultType(&types.List{ElementType: types.Any}),
+					},
+				}
+			},
+		},
+		{
+			name: "Descendents",
+			operands: [][]types.IType{
+				{types.Any},
+			},
+			model: func() model.IExpression {
+				return &model.Descendants{
+					UnaryExpression: &model.UnaryExpression{
+						Expression: model.ResultType(&types.List{ElementType: types.Any}),
+					},
+				}
+			},
+		},
+		// Lowercase FHIRPath forms, https://cql.hl7.org/16-i-fhirpathtranslation.html.
+		{
+			name: "descendants",
+			operands: [][]types.IType{
+				{types.Any},
+			},
+			model: func() model.IExpression {
+				return &model.Descendants{
+					UnaryExpression: &model.UnaryExpression{
+						Expression: model.ResultType(&types.List{ElementType: types.Any}),
+					},
+				}
+			},
+		},
+		{
+			name: "descendents",
+			operands: [][]types.IType{
+				{types.Any},
+			},
+			model: func() model.IExpression {
+				return &model.Descendants{
+					UnaryExpression: &model.UnaryExpression{
+						Expression: model.ResultType(&types.List{ElementType: types.Any}),
+					},
+				}
+			},
+		},
+		{
 			name: "Take",
 			operands: [][]types.IType{
 				{&types.List{ElementType: types.Any}, types.Integer},

@@ -25,6 +25,10 @@ import (
 	"github.com/google/cql/parser"
 	"github.com/google/cql/result"
 	"github.com/google/cql/types"
+	c4pb "github.com/google/fhir/go/proto/google/fhir/proto/r4/core/codes_go_proto"
+	d4pb "github.com/google/fhir/go/proto/google/fhir/proto/r4/core/datatypes_go_proto"
+	r4pb "github.com/google/fhir/go/proto/google/fhir/proto/r4/core/resources/bundle_and_contained_resource_go_proto"
+	r4observationpb "github.com/google/fhir/go/proto/google/fhir/proto/r4/core/resources/observation_go_proto"
 	"github.com/google/go-cmp/cmp"
 	"google.golang.org/protobuf/testing/protocmp"
 )
@@ -113,6 +117,199 @@ func TestExists(t *testing.T) {
 				t.Errorf("Eval diff (-want +got)\n%v", diff)
 			}
 
+		})
+	}
+}
+
+func TestDescendants(t *testing.T) {
+	tests := []struct {
+		name       string
+		cql        string
+		resources  []*r4pb.ContainedResource
+		wantResult result.Value
+	}{
+		{
+			name:       "Descendants of null returns null",
+			cql:        "Descendants(null)",
+			wantResult: newOrFatal(t, nil),
+		},
+		{
+			name:       "Descendents spelling variant",
+			cql:        "Descendents(null)",
+			wantResult: newOrFatal(t, nil),
+		},
+		{
+			name:       "Fluent syntax with capital D - descendants",
+			cql:        "(null).Descendants()",
+			wantResult: newOrFatal(t, nil),
+		},
+		{
+			name:       "Fluent syntax with capital D - descendents",
+			cql:        "(null).Descendents()",
+			wantResult: newOrFatal(t, nil),
+		},
+		{
+			name:       "Fluent syntax with lowercase d - descendants",
+			cql:        "(null).descendants()",
+			wantResult: newOrFatal(t, nil),
+		},
+		{
+			name:       "Fluent syntax with lowercase d - descendents",
+			cql:        "(null).descendents()",
+			wantResult: newOrFatal(t, nil),
+		},
+		{
+			name: "Tuple elements in name order",
+			cql:  "Descendants(Tuple{f: 6, b: 2, d: 4, a: 1, e: 5, c: 3})",
+			wantResult: newOrFatal(t, result.List{
+				Value:      []result.Value{newOrFatal(t, int32(1)), newOrFatal(t, int32(2)), newOrFatal(t, int32(3)), newOrFatal(t, int32(4)), newOrFatal(t, int32(5)), newOrFatal(t, int32(6))},
+				StaticType: &types.List{ElementType: types.Any},
+			}),
+		},
+		{
+			name: "List inside a tuple is flattened",
+			cql:  "Descendants(Tuple{a: {1, 2}})",
+			wantResult: newOrFatal(t, result.List{
+				Value:      []result.Value{newOrFatal(t, int32(1)), newOrFatal(t, int32(2))},
+				StaticType: &types.List{ElementType: types.Any},
+			}),
+		},
+		{
+			name: "List operand returns descendants of each element, not the elements",
+			cql:  "Descendants({Tuple{c: 1}, Tuple{c: 2}})",
+			wantResult: newOrFatal(t, result.List{
+				Value:      []result.Value{newOrFatal(t, int32(1)), newOrFatal(t, int32(2))},
+				StaticType: &types.List{ElementType: types.Any},
+			}),
+		},
+		{
+			name: "Nested list operand is flattened",
+			cql:  "Descendants({Tuple{a: 1}, {Tuple{b: 2}}})",
+			wantResult: newOrFatal(t, result.List{
+				Value:      []result.Value{newOrFatal(t, int32(1)), newOrFatal(t, int32(2))},
+				StaticType: &types.List{ElementType: types.Any},
+			}),
+		},
+		{
+			name: "List of primitives has no descendants",
+			cql:  "Descendants({1, {2, 3}})",
+			wantResult: newOrFatal(t, result.List{
+				Value:      []result.Value{},
+				StaticType: &types.List{ElementType: types.Any},
+			}),
+		},
+		{
+			name: "Tuple inside a tuple",
+			cql:  "Descendants(Tuple{a: Tuple{b: 1}})",
+			wantResult: newOrFatal(t, result.List{
+				Value: []result.Value{
+					newOrFatal(t, result.Tuple{
+						Value:       map[string]result.Value{"b": newOrFatal(t, int32(1))},
+						RuntimeType: &types.Tuple{ElementTypes: map[string]types.IType{"b": types.Integer}},
+					}),
+					newOrFatal(t, int32(1)),
+				},
+				StaticType: &types.List{ElementType: types.Any},
+			}),
+		},
+		{
+			name: "Quantity descendants are its value and unit",
+			cql:  "Descendants(5 'mg')",
+			wantResult: newOrFatal(t, result.List{
+				Value:      []result.Value{newOrFatal(t, 5.0), newOrFatal(t, "mg")},
+				StaticType: &types.List{ElementType: types.Any},
+			}),
+		},
+		{
+			name: "Ratio descendants are its quantities and their elements",
+			cql:  "Descendants(1 'mg' : 2 'mL')",
+			wantResult: newOrFatal(t, result.List{
+				Value: []result.Value{
+					newOrFatal(t, result.Quantity{Value: 1, Unit: "mg"}), newOrFatal(t, 1.0), newOrFatal(t, "mg"),
+					newOrFatal(t, result.Quantity{Value: 2, Unit: "mL"}), newOrFatal(t, 2.0), newOrFatal(t, "mL"),
+				},
+				StaticType: &types.List{ElementType: types.Any},
+			}),
+		},
+		{
+			name: "Code descendants skip unset optional elements",
+			cql:  "Descendants(Code { code: '123', system: 'http://example.com', display: 'd' })",
+			wantResult: newOrFatal(t, result.List{
+				Value:      []result.Value{newOrFatal(t, "123"), newOrFatal(t, "http://example.com"), newOrFatal(t, "d")},
+				StaticType: &types.List{ElementType: types.Any},
+			}),
+		},
+		{
+			name: "Concept descendants are its codes, their elements and its display",
+			cql:  "Descendants(Concept { codes: { Code { code: '1', system: 's' } }, display: 'c' })",
+			wantResult: newOrFatal(t, result.List{
+				Value: []result.Value{
+					newOrFatal(t, result.Code{Code: "1", System: "s"}), newOrFatal(t, "1"), newOrFatal(t, "s"),
+					newOrFatal(t, "c"),
+				},
+				StaticType: &types.List{ElementType: types.Any},
+			}),
+		},
+		{
+			name: "FHIR resource elements in document order",
+			cql:  "Descendants(First([Observation]))",
+			resources: []*r4pb.ContainedResource{containedFromObservation(&r4observationpb.Observation{
+				Status: &r4observationpb.Observation_StatusCode{Value: c4pb.ObservationStatusCode_FINAL},
+				Code:   &d4pb.CodeableConcept{Coding: []*d4pb.Coding{{Code: &d4pb.Code{Value: "1234"}}}},
+				Value:  &r4observationpb.Observation_ValueX{Choice: &r4observationpb.Observation_ValueX_Integer{Integer: &d4pb.Integer{Value: 4}}},
+			})},
+			wantResult: newOrFatal(t, result.List{
+				Value: []result.Value{
+					newOrFatal(t, result.Named{Value: &r4observationpb.Observation_StatusCode{Value: c4pb.ObservationStatusCode_FINAL}, RuntimeType: &types.Named{TypeName: "FHIR.ObservationStatus"}}),
+					newOrFatal(t, result.Named{Value: &d4pb.CodeableConcept{Coding: []*d4pb.Coding{{Code: &d4pb.Code{Value: "1234"}}}}, RuntimeType: &types.Named{TypeName: "FHIR.CodeableConcept"}}),
+					newOrFatal(t, result.Named{Value: &d4pb.Coding{Code: &d4pb.Code{Value: "1234"}}, RuntimeType: &types.Named{TypeName: "FHIR.Coding"}}),
+					newOrFatal(t, result.Named{Value: &d4pb.Code{Value: "1234"}, RuntimeType: &types.Named{TypeName: "FHIR.code"}}),
+					newOrFatal(t, result.Named{Value: &d4pb.Integer{Value: 4}, RuntimeType: &types.Named{TypeName: "FHIR.integer"}}),
+				},
+				StaticType: &types.List{ElementType: types.Any},
+			}),
+		},
+		{
+			name: "Fluent descendants on a FHIR resource",
+			cql:  "Count(First([Observation]).descendants())",
+			resources: []*r4pb.ContainedResource{containedFromObservation(&r4observationpb.Observation{
+				Status: &r4observationpb.Observation_StatusCode{Value: c4pb.ObservationStatusCode_FINAL},
+				Extension: []*d4pb.Extension{{
+					Id:    &d4pb.String{Value: "ext1"},
+					Url:   &d4pb.Uri{Value: "http://example.com/ext"},
+					Value: &d4pb.Extension_ValueX{Choice: &d4pb.Extension_ValueX_StringValue{StringValue: &d4pb.String{Value: "x"}}},
+				}},
+			})},
+			wantResult: newOrFatal(t, 4),
+		},
+		{
+			name: "Retrieve operand excludes the resources themselves",
+			cql:  "Count(Descendants([Observation]))",
+			resources: []*r4pb.ContainedResource{containedFromObservation(&r4observationpb.Observation{
+				Status: &r4observationpb.Observation_StatusCode{Value: c4pb.ObservationStatusCode_FINAL},
+			})},
+			wantResult: newOrFatal(t, 1),
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newFHIRParser(t)
+			parsedLibs, err := p.Libraries(context.Background(), wrapInLib(t, tc.cql), parser.Config{})
+			if err != nil {
+				t.Fatalf("Parse returned unexpected error: %v", err)
+			}
+
+			config := defaultInterpreterConfig(t, p)
+			if tc.resources != nil {
+				config.Retriever = newRetrieverFromProtosOrFatal(t, tc.resources)
+			}
+			results, err := interpreter.Eval(context.Background(), parsedLibs, config)
+			if err != nil {
+				t.Fatalf("Eval returned unexpected error: %v", err)
+			}
+			if diff := cmp.Diff(tc.wantResult, getTESTRESULT(t, results), protocmp.Transform()); diff != "" {
+				t.Errorf("Eval diff (-want +got)\n%v", diff)
+			}
 		})
 	}
 }
