@@ -19,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -226,33 +225,6 @@ func (i *interpreter) evalEquivalentList(_ model.IBinaryExpression, lObj, rObj r
 		}
 	}
 	return result.New(true)
-}
-
-// getDecimalPrecision returns the number of significant digits after the decimal point.
-// It trims trailing zeros according to the CQL specification.
-func getDecimalPrecision(value float64) int {
-	// Convert to string to determine precision.
-	str := strconv.FormatFloat(value, 'f', -1, 64)
-
-	// Find the decimal point.
-	decimalPos := strings.IndexRune(str, '.')
-	if decimalPos == -1 {
-		return 0
-	}
-
-	// Extract the decimal part and trim trailing zeros.
-	decimalPart := strings.TrimRight(str[decimalPos+1:], "0")
-	return len(decimalPart)
-}
-
-// roundToDecimalPlaces rounds a float64 to the specified number of decimal places.
-func roundToDecimalPlaces(num float64, places int) float64 {
-	if places <= 0 {
-		return math.Round(num)
-	}
-
-	factor := math.Pow(10, float64(places))
-	return math.Round(num*factor) / factor
 }
 
 // ~(left String, right String) Boolean

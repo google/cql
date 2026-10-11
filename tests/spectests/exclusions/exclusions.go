@@ -42,11 +42,7 @@ func XMLTestFileExclusionDefinitions() map[string]XMLTestFileExclusions {
 			},
 		},
 		"CqlArithmeticFunctionsTest.xml": {
-			GroupExcludes: []string{
-				// TODO: b/342061715 - unsupported operators.
-				"HighBoundary",
-				"LowBoundary",
-			},
+			GroupExcludes: []string{},
 			NamesExcludes: []string{
 				// TODO: b/342061606 - Unit conversion.
 				"TruncatedDivide10By5DQuantity",
@@ -54,7 +50,6 @@ func XMLTestFileExclusionDefinitions() map[string]XMLTestFileExclusions {
 				// TODO: b/342061783 - Got unexpected result.
 				"Subtract2And11D",
 				"TruncatedDivide10d1ByNeg3D1Quantity",
-				"PrecisionDecimal", // Does not yet support trailing zeros.
 				// TODO: b/344002938 - xml test is wrong, asserts with a time zone.
 				"DateTimeMinValue",
 				"DateTimeMaxValue",

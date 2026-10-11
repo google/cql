@@ -19,6 +19,9 @@ import (
 	"math"
 	"math/big"
 	"reflect"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/cql/model"
@@ -34,6 +37,8 @@ const (
 	// In the future we may switch to using math.MaxFloat64.
 	maxDecimal = float64(99999999999999999999.99999999)
 	minDecimal = float64(-99999999999999999999.99999999)
+	// maxDecimalPrecision is the number of digits a CQL Decimal holds after the decimal point.
+	maxDecimalPrecision = 8
 )
 
 // Abs(argument Decimal) Decimal
@@ -343,11 +348,43 @@ func arithmetic[t float64 | int64 | int32](m model.IBinaryExpression, l, r t) (r
 	return result.Value{}, fmt.Errorf("internal error - unsupported Binary Arithmetic Expression %v", m)
 }
 
+// Precision(arg Decimal) Integer
+// https://cql.hl7.org/09-b-cqlreference.html#precision
+func evalPrecisionDecimal(_ model.IUnaryExpression, obj result.Value) (result.Value, error) {
+	if result.IsNull(obj) {
+		return result.New(nil)
+	}
+	p, err := decimalPrecision(obj)
+	if err != nil {
+		return result.Value{}, err
+	}
+	return result.New(int32(p))
+}
+
+// decimalPrecision returns the number of digits after the decimal point of a Decimal.
+// TODO: b/301606416 - Trailing zeros are only known for Decimal literals, and for negated ones such
+// as -1.50, which parse as Negate(1.50). Any other Decimal is a float64, so it is rounded to
+// maxDecimalPrecision digits and its trailing zeros are dropped.
+func decimalPrecision(obj result.Value) (int, error) {
+	src := obj.SourceExpression()
+	if n, ok := src.(*model.Negate); ok {
+		src = n.Operand
+	}
+	if l, ok := src.(*model.Literal); ok && l.GetResultType() == types.Decimal {
+		_, fraction, _ := strings.Cut(l.Value, ".")
+		return len(fraction), nil
+	}
+	d, err := result.ToFloat64(obj)
+	if err != nil {
+		return 0, err
+	}
+	_, fraction, _ := strings.Cut(strconv.FormatFloat(d, 'f', maxDecimalPrecision, 64), ".")
+	return len(strings.TrimRight(fraction, "0")), nil
+}
+
 // Precision(arg Date) Integer
 // Precision(arg DateTime) Integer
 // https://cql.hl7.org/09-b-cqlreference.html#precision
-// TODO: b/301606416 - Precision for Decimals is not yet supported due to needing to handle
-// trailing zeros.
 func evalPrecisionDateTime(_ model.IUnaryExpression, obj result.Value) (result.Value, error) {
 	if result.IsNull(obj) {
 		return result.New(nil)
@@ -398,6 +435,191 @@ func evalPrecisionTime(_ model.IUnaryExpression, obj result.Value) (result.Value
 	default:
 		return result.Value{}, fmt.Errorf("internal error - unsupported Time precision %v", dt.Precision)
 	}
+}
+
+// HighBoundary(input Decimal, precision Integer) Decimal
+// https://cql.hl7.org/09-b-cqlreference.html#highboundary
+func evalHighBoundaryDecimal(_ model.IBinaryExpression, input, precision result.Value) (result.Value, error) {
+	return decimalBoundary(input, precision, true)
+}
+
+// LowBoundary(input Decimal, precision Integer) Decimal
+// https://cql.hl7.org/09-b-cqlreference.html#lowboundary
+func evalLowBoundaryDecimal(_ model.IBinaryExpression, input, precision result.Value) (result.Value, error) {
+	return decimalBoundary(input, precision, false)
+}
+
+// decimalBoundary returns the greatest (high) or least value that input can stand for, with
+// precision digits after the decimal point. A null precision means maxDecimalPrecision. A negative
+// precision, or one above maxDecimalPrecision, returns null.
+func decimalBoundary(input, precision result.Value, high bool) (result.Value, error) {
+	if result.IsNull(input) {
+		return result.New(nil)
+	}
+	p := maxDecimalPrecision
+	if !result.IsNull(precision) {
+		v, err := result.ToInt32(precision)
+		if err != nil {
+			return result.Value{}, err
+		}
+		p = int(v)
+	}
+	if p < 0 || p > maxDecimalPrecision {
+		return result.New(nil)
+	}
+	d, err := result.ToFloat64(input)
+	if err != nil {
+		return result.Value{}, err
+	}
+	inputPrecision, err := decimalPrecision(input)
+	if err != nil {
+		return result.Value{}, err
+	}
+
+	// The digits are handled as a string so that float rounding does not change them.
+	whole, fraction, _ := strings.Cut(strconv.FormatFloat(math.Abs(d), 'f', inputPrecision, 64), ".")
+	// The high boundary of a positive value and the low boundary of a negative value are away from
+	// zero, so the digits the input does not have are 9s instead of 0s.
+	awayFromZero := high == (d >= 0)
+	var boundary float64
+	if p >= inputPrecision {
+		fill := "0"
+		if awayFromZero {
+			fill = "9"
+		}
+		boundary, err = strconv.ParseFloat(whole+"."+fraction+strings.Repeat(fill, p-inputPrecision), 64)
+	} else {
+		boundary, err = strconv.ParseFloat(whole+"."+fraction[:p], 64)
+		if err == nil && awayFromZero && strings.Trim(fraction[p:], "0") != "" {
+			boundary, err = strconv.ParseFloat(strconv.FormatFloat(boundary+math.Pow10(-p), 'f', p, 64), 64)
+		}
+	}
+	if err != nil {
+		return result.Value{}, err
+	}
+	if d < 0 && boundary != 0 {
+		boundary = -boundary
+	}
+	return result.New(boundary)
+}
+
+// precisionDigits is a precision of a Date, DateTime or Time, and its number of digits.
+type precisionDigits struct {
+	digits    int
+	precision model.DateTimePrecision
+}
+
+// The precisions HighBoundary and LowBoundary support for each type, from coarsest to finest.
+var (
+	datePrecisionDigits = []precisionDigits{
+		{4, model.YEAR}, {6, model.MONTH}, {8, model.DAY},
+	}
+	dateTimePrecisionDigits = []precisionDigits{
+		{4, model.YEAR}, {6, model.MONTH}, {8, model.DAY}, {10, model.HOUR}, {12, model.MINUTE},
+		{14, model.SECOND}, {17, model.MILLISECOND},
+	}
+	timePrecisionDigits = []precisionDigits{
+		{2, model.HOUR}, {4, model.MINUTE}, {6, model.SECOND}, {9, model.MILLISECOND},
+	}
+)
+
+// HighBoundary(input Date, precision Integer) Date
+// HighBoundary(input DateTime, precision Integer) DateTime
+// HighBoundary(input Time, precision Integer) Time
+// https://cql.hl7.org/09-b-cqlreference.html#highboundary
+func evalHighBoundaryDateTime(_ model.IBinaryExpression, input, precision result.Value) (result.Value, error) {
+	return dateTimeBoundary(input, precision, true)
+}
+
+// LowBoundary(input Date, precision Integer) Date
+// LowBoundary(input DateTime, precision Integer) DateTime
+// LowBoundary(input Time, precision Integer) Time
+// https://cql.hl7.org/09-b-cqlreference.html#lowboundary
+func evalLowBoundaryDateTime(_ model.IBinaryExpression, input, precision result.Value) (result.Value, error) {
+	return dateTimeBoundary(input, precision, false)
+}
+
+// dateTimeBoundary returns the latest (high) or earliest value that a Date, DateTime or Time input
+// can stand for at precision, given in digits. A null precision means the finest precision of the
+// type. A precision between two precisions of the type is handled as the coarser one, and a
+// precision outside the precisions of the type returns null.
+func dateTimeBoundary(input, precision result.Value, high bool) (result.Value, error) {
+	if result.IsNull(input) {
+		return result.New(nil)
+	}
+	var supported []precisionDigits
+	switch input.RuntimeType() {
+	case types.Date:
+		supported = datePrecisionDigits
+	case types.DateTime:
+		supported = dateTimePrecisionDigits
+	case types.Time:
+		supported = timePrecisionDigits
+	default:
+		return result.Value{}, fmt.Errorf("internal error - unsupported type %v for boundary", input.RuntimeType())
+	}
+	digits := supported[len(supported)-1].digits
+	if !result.IsNull(precision) {
+		v, err := result.ToInt32(precision)
+		if err != nil {
+			return result.Value{}, err
+		}
+		digits = int(v)
+	}
+	if digits < supported[0].digits || digits > supported[len(supported)-1].digits {
+		return result.New(nil)
+	}
+	var target model.DateTimePrecision
+	for _, s := range supported {
+		if s.digits <= digits {
+			target = s.precision
+		}
+	}
+
+	dt, err := result.ToDateTime(input)
+	if err != nil {
+		return result.Value{}, err
+	}
+	t, err := boundaryTime(dt.Date, dt.Precision, target, high)
+	if err != nil {
+		return result.Value{}, err
+	}
+	switch input.RuntimeType() {
+	case types.Date:
+		return result.New(result.Date{Date: t, Precision: target})
+	case types.DateTime:
+		return result.New(result.DateTime{Date: t, Precision: target})
+	default:
+		return result.New(result.Time{Date: t, Precision: target})
+	}
+}
+
+// boundaryTime returns t at precision target. The parts that t knows, up to its precision, are
+// kept. The parts it does not know are set to their latest (high) or earliest value, and the parts
+// finer than target are set to their earliest value.
+func boundaryTime(t time.Time, precision, target model.DateTimePrecision, high bool) (time.Time, error) {
+	order := []model.DateTimePrecision{model.YEAR, model.MONTH, model.DAY, model.HOUR, model.MINUTE, model.SECOND, model.MILLISECOND}
+	known, last := slices.Index(order, precision), slices.Index(order, target)
+	if known == -1 {
+		return time.Time{}, fmt.Errorf("internal error - unsupported precision %v for boundary", precision)
+	}
+	parts := []int{t.Year(), int(t.Month()), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond() / int(time.Millisecond)}
+	earliest := []int{1, 1, 1, 0, 0, 0, 0}
+	latest := []int{9999, 12, 31, 23, 59, 59, 999}
+	for i := range parts {
+		if i <= known && i <= last {
+			continue
+		}
+		parts[i] = earliest[i]
+		if high && i <= last {
+			parts[i] = latest[i]
+		}
+	}
+	if high && known < 2 && last >= 2 {
+		// Day 0 of the next month is the last day of this month.
+		parts[2] = time.Date(parts[0], time.Month(parts[1]+1), 0, 0, 0, 0, 0, time.UTC).Day()
+	}
+	return time.Date(parts[0], time.Month(parts[1]), parts[2], parts[3], parts[4], parts[5], parts[6]*int(time.Millisecond), t.Location()), nil
 }
 
 // ^(left Integer, right Integer) Integer
