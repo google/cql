@@ -1930,6 +1930,372 @@ func TestIntervalWidth(t *testing.T) {
 	}
 }
 
+func TestExceptInterval(t *testing.T) {
+	tests := []struct {
+		name       string
+		cql        string
+		wantModel  model.IExpression
+		wantResult result.Value
+	}{
+		{
+			name: "Integer interval except - no overlap",
+			cql:  "Interval[0, 5] except Interval[10, 15]",
+			wantModel: &model.Except{
+				BinaryExpression: &model.BinaryExpression{
+					Expression: model.ResultType(&types.Interval{PointType: types.Integer}),
+					Operands: []model.IExpression{
+						&model.Interval{
+							Low:           model.NewLiteral("0", types.Integer),
+							High:          model.NewLiteral("5", types.Integer),
+							LowInclusive:  true,
+							HighInclusive: true,
+							Expression:    model.ResultType(&types.Interval{PointType: types.Integer}),
+						},
+						&model.Interval{
+							Low:           model.NewLiteral("10", types.Integer),
+							High:          model.NewLiteral("15", types.Integer),
+							LowInclusive:  true,
+							HighInclusive: true,
+							Expression:    model.ResultType(&types.Interval{PointType: types.Integer}),
+						},
+					},
+				},
+			},
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, int32(0)),
+				High:          newOrFatal(t, int32(5)),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Integer},
+			}),
+		},
+		{
+			name: "Integer interval except - partial overlap left",
+			cql:  "Interval[0, 5] except Interval[3, 7]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, int32(0)),
+				High:          newOrFatal(t, int32(2)),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Integer},
+			}),
+		},
+		{
+			name: "Integer interval except - partial overlap right",
+			cql:  "Interval[5, 10] except Interval[0, 7]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, int32(8)),
+				High:          newOrFatal(t, int32(10)),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Integer},
+			}),
+		},
+		{
+			name:       "Integer interval except - properly contained",
+			cql:        "Interval[0, 10] except Interval[3, 7]",
+			wantResult: newOrFatal(t, nil),
+		},
+		{
+			name:       "Integer interval except - complete overlap",
+			cql:        "Interval[3, 7] except Interval[0, 10]",
+			wantResult: newOrFatal(t, nil),
+		},
+		{
+			name:       "Integer interval except - identical intervals",
+			cql:        "Interval[0, 5] except Interval[0, 5]",
+			wantResult: newOrFatal(t, nil),
+		},
+		{
+			name:       "Integer interval except - null left",
+			cql:        "null as Interval<Integer> except Interval[0, 5]",
+			wantResult: newOrFatal(t, nil),
+		},
+		{
+			name:       "Integer interval except - null right",
+			cql:        "Interval[0, 5] except null as Interval<Integer>",
+			wantResult: newOrFatal(t, nil),
+		},
+		// Decimal intervals
+		{
+			name: "Decimal interval except - no overlap",
+			cql:  "Interval[0.0, 5.0] except Interval[10.0, 15.0]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, 0.0),
+				High:          newOrFatal(t, 5.0),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Decimal},
+			}),
+		},
+		{
+			name: "Decimal interval except - partial overlap",
+			cql:  "Interval[0.0, 5.0] except Interval[3.0, 7.0]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, 0.0),
+				High:          newOrFatal(t, 2.99999999),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Decimal},
+			}),
+		},
+		// Long intervals
+		{
+			name: "Long interval except - no overlap",
+			cql:  "Interval[0L, 5L] except Interval[10L, 15L]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, int64(0)),
+				High:          newOrFatal(t, int64(5)),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Long},
+			}),
+		},
+		{
+			name: "Long interval except - partial overlap",
+			cql:  "Interval[0L, 5L] except Interval[3L, 7L]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, int64(0)),
+				High:          newOrFatal(t, int64(2)),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Long},
+			}),
+		},
+		// Quantity intervals
+		{
+			name: "Quantity interval except - no overlap",
+			cql:  "Interval[0'cm', 5'cm'] except Interval[10'cm', 15'cm']",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, result.Quantity{Value: 0, Unit: "cm"}),
+				High:          newOrFatal(t, result.Quantity{Value: 5, Unit: "cm"}),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Quantity},
+			}),
+		},
+		{
+			name: "Quantity interval except - partial overlap",
+			cql:  "Interval[0'cm', 5'cm'] except Interval[3'cm', 7'cm']",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, result.Quantity{Value: 0, Unit: "cm"}),
+				High:          newOrFatal(t, result.Quantity{Value: 2.99999999, Unit: "cm"}),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Quantity},
+			}),
+		},
+		// Date intervals
+		{
+			name: "Date interval except - no overlap",
+			cql:  "Interval[@2020-01-01, @2020-01-05] except Interval[@2020-01-10, @2020-01-15]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, result.Date{Date: time.Date(2020, time.January, 1, 0, 0, 0, 0, defaultEvalTimestamp.Location()), Precision: model.DAY}),
+				High:          newOrFatal(t, result.Date{Date: time.Date(2020, time.January, 5, 0, 0, 0, 0, defaultEvalTimestamp.Location()), Precision: model.DAY}),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Date},
+			}),
+		},
+		{
+			name:       "Date interval except - complete overlap",
+			cql:        "Interval[@2020-01-03, @2020-01-07] except Interval[@2020-01-01, @2020-01-10]",
+			wantResult: newOrFatal(t, nil),
+		},
+		// DateTime intervals (simplified - returns null for complex cases)
+		{
+			name: "DateTime interval except - no overlap",
+			cql:  "Interval[@2020-01-01T, @2020-01-05T] except Interval[@2020-01-10T, @2020-01-15T]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, result.DateTime{Date: time.Date(2020, time.January, 1, 0, 0, 0, 0, defaultEvalTimestamp.Location()), Precision: model.DAY}),
+				High:          newOrFatal(t, result.DateTime{Date: time.Date(2020, time.January, 5, 0, 0, 0, 0, defaultEvalTimestamp.Location()), Precision: model.DAY}),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.DateTime},
+			}),
+		},
+		{
+			name:       "DateTime interval except - complete overlap",
+			cql:        "Interval[@2020-01-03T, @2020-01-07T] except Interval[@2020-01-01T, @2020-01-10T]",
+			wantResult: newOrFatal(t, nil),
+		},
+		{
+			name: "Integer interval except - right ends at left start",
+			cql:  "Interval[0, 10] except Interval[-5, 0]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, int32(1)),
+				High:          newOrFatal(t, int32(10)),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Integer},
+			}),
+		},
+		{
+			name: "Integer interval except - right starts at left end",
+			cql:  "Interval[0, 10] except Interval[10, 20]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, int32(0)),
+				High:          newOrFatal(t, int32(9)),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Integer},
+			}),
+		},
+		{
+			name: "Integer interval except - right is left start point",
+			cql:  "Interval[0, 10] except Interval[0, 0]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, int32(1)),
+				High:          newOrFatal(t, int32(10)),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Integer},
+			}),
+		},
+		{
+			name: "Integer interval except - open bounds",
+			cql:  "Interval(1, 5) except Interval(0, 3)",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, int32(3)),
+				High:          newOrFatal(t, int32(5)),
+				LowInclusive:  true,
+				HighInclusive: false,
+				StaticType:    &types.Interval{PointType: types.Integer},
+			}),
+		},
+		{
+			name: "Integer interval except - no overlap keeps open bounds",
+			cql:  "Interval(0, 5) except Interval[10, 20]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, int32(0)),
+				High:          newOrFatal(t, int32(5)),
+				LowInclusive:  false,
+				HighInclusive: false,
+				StaticType:    &types.Interval{PointType: types.Integer},
+			}),
+		},
+		{
+			name: "Integer interval except - partial overlap keeps open low bound",
+			cql:  "Interval(0, 10] except Interval[5, 20]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, int32(0)),
+				High:          newOrFatal(t, int32(4)),
+				LowInclusive:  false,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Integer},
+			}),
+		},
+		{
+			name: "Integer interval except - null low bound",
+			cql:  "Interval[null, 10] except Interval[5, 20]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, nil),
+				High:          newOrFatal(t, int32(4)),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Integer},
+			}),
+		},
+		{
+			name: "Long interval except - right starts at left end",
+			cql:  "Interval[0L, 10L] except Interval[10L, 20L]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, int64(0)),
+				High:          newOrFatal(t, int64(9)),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Long},
+			}),
+		},
+		{
+			name: "Quantity interval except - right starts at left end",
+			cql:  "Interval[0'cm', 10'cm'] except Interval[10'cm', 20'cm']",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, result.Quantity{Value: 0, Unit: "cm"}),
+				High:          newOrFatal(t, result.Quantity{Value: 9.99999999, Unit: "cm"}),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Quantity},
+			}),
+		},
+		{
+			name: "Quantity interval except - differing comparable units",
+			cql:  "Interval[0'cm', 10'cm'] except Interval[50'mm', 200'mm']",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, result.Quantity{Value: 0, Unit: "cm"}),
+				High:          newOrFatal(t, result.Quantity{Value: 4.99999999, Unit: "cm"}),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Quantity},
+			}),
+		},
+		{
+			name: "Date interval except - right ends at left start",
+			cql:  "Interval[@2020-01-05, @2020-01-10] except Interval[@2020-01-01, @2020-01-05]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, result.Date{Date: time.Date(2020, time.January, 6, 0, 0, 0, 0, defaultEvalTimestamp.Location()), Precision: model.DAY}),
+				High:          newOrFatal(t, result.Date{Date: time.Date(2020, time.January, 10, 0, 0, 0, 0, defaultEvalTimestamp.Location()), Precision: model.DAY}),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Date},
+			}),
+		},
+		{
+			name: "DateTime interval except - same day partial overlap",
+			cql:  "Interval[@2020-01-01T10:00:00.000Z, @2020-01-01T12:00:00.000Z] except Interval[@2020-01-01T11:00:00.000Z, @2020-01-01T13:00:00.000Z]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, result.DateTime{Date: time.Date(2020, time.January, 1, 10, 0, 0, 0, time.UTC), Precision: model.MILLISECOND}),
+				High:          newOrFatal(t, result.DateTime{Date: time.Date(2020, time.January, 1, 10, 59, 59, 999000000, time.UTC), Precision: model.MILLISECOND}),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.DateTime},
+			}),
+		},
+		{
+			name: "DateTime interval except - same day no overlap",
+			cql:  "Interval[@2020-01-01T10:00:00.000Z, @2020-01-01T12:00:00.000Z] except Interval[@2020-01-01T13:00:00.000Z, @2020-01-01T14:00:00.000Z]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, result.DateTime{Date: time.Date(2020, time.January, 1, 10, 0, 0, 0, time.UTC), Precision: model.MILLISECOND}),
+				High:          newOrFatal(t, result.DateTime{Date: time.Date(2020, time.January, 1, 12, 0, 0, 0, time.UTC), Precision: model.MILLISECOND}),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.DateTime},
+			}),
+		},
+		{
+			name:       "Quantity interval except - incomparable units",
+			cql:        "Interval[0'cm', 10'cm'] except Interval[5'g', 20'g']",
+			wantResult: newOrFatal(t, nil),
+		},
+		{
+			name:       "Date interval except - uncertain precision",
+			cql:        "Interval[@2020-01-01, @2020-01-10] except Interval[@2020-01, @2020-02]",
+			wantResult: newOrFatal(t, nil),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newFHIRParser(t)
+			parsedLibs, err := p.Libraries(context.Background(), wrapInLib(t, tc.cql), parser.Config{})
+			if err != nil {
+				t.Fatalf("Parse returned unexpected error: %v", err)
+			}
+			if diff := cmp.Diff(tc.wantModel, getTESTRESULTModel(t, parsedLibs)); tc.wantModel != nil && diff != "" {
+				t.Errorf("Parse diff (-want +got):\n%s", diff)
+			}
+
+			results, err := interpreter.Eval(context.Background(), parsedLibs, defaultInterpreterConfig(t, p))
+			if err != nil {
+				t.Fatalf("Eval returned unexpected error: %v", err)
+			}
+			if diff := cmp.Diff(tc.wantResult, getTESTRESULT(t, results), protocmp.Transform()); diff != "" {
+				t.Errorf("Eval diff (-want +got)\n%v", diff)
+			}
+		})
+	}
+}
+
 func TestComparison_Error(t *testing.T) {
 	tests := []struct {
 		name                string
