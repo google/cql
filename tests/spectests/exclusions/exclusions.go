@@ -227,7 +227,6 @@ func XMLTestFileExclusionDefinitions() map[string]XMLTestFileExclusions {
 				"Ends",
 				"Except",
 				"Includes",
-				"Intersect",
 				"Meets",
 				"MeetsBefore",
 				"MeetsAfter",
