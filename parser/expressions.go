@@ -188,23 +188,75 @@ func (v *visitor) VisitParenthesizedTerm(ctx *cql.ParenthesizedTermContext) mode
 }
 
 func (v *visitor) VisitTimeUnitExpressionTerm(ctx *cql.TimeUnitExpressionTermContext) model.IExpression {
-	// parses statements like: "date from expression"
-	// TODO: b/301606416 - Implement time units where left is dateTimePrecision.
+	// parses statements like: "date from expression" or "year from date"
 	dtc := ctx.GetChild(0).(*cql.DateTimeComponentContext)
+
+	var dateTimeComponent string
 	switch component := dtc.GetChild(0).(type) {
 	case antlr.TerminalNode:
-		dateTimeComponent := component.GetText()
-		switch dateTimeComponent {
-		case "date":
-			return &model.ToDate{
-				UnaryExpression: &model.UnaryExpression{
-					Operand:    v.VisitExpression(ctx.ExpressionTerm()),
-					Expression: model.ResultType(types.Date),
-				},
-			}
+		// Handle case like "date from expression"
+		dateTimeComponent = component.GetText()
+	case *cql.DateTimePrecisionContext:
+		// Handle case like "year from date", "month from date", etc.
+		dateTimeComponent = component.GetText()
+	default:
+		return v.badExpression(fmt.Sprintf("unsupported date time component conversion (e.g. X in 'X from expression'). got: %s, supported components: date, year, month, day, hour, minute, second, millisecond", dtc.GetText()), ctx)
+	}
+
+	operand := v.VisitExpression(ctx.ExpressionTerm())
+	if dateTimeComponent == "date" {
+		return &model.ToDate{
+			UnaryExpression: &model.UnaryExpression{
+				Operand:    operand,
+				Expression: model.ResultType(types.Date),
+			},
 		}
 	}
-	return v.badExpression(fmt.Sprintf("unsupported date time component conversion (e.g. X in 'X from expression'). got: %s, only %v supported", dtc.GetText(), "date"), ctx)
+
+	resultType := types.Integer
+	var component model.DateTimePrecision
+	switch dateTimeComponent {
+	case "year":
+		component = model.YEAR
+	case "month":
+		component = model.MONTH
+	case "day":
+		component = model.DAY
+	case "hour":
+		component = model.HOUR
+	case "minute":
+		component = model.MINUTE
+	case "second":
+		component = model.SECOND
+	case "millisecond":
+		component = model.MILLISECOND
+	case "timezoneoffset":
+		component = model.TIMEZONEOFFSET
+		resultType = types.Decimal
+	default:
+		return v.badExpression(fmt.Sprintf("unsupported date time component conversion (e.g. X in 'X from expression'). got: %s, supported components: date, year, month, day, hour, minute, second, millisecond, timezoneoffset", dtc.GetText()), ctx)
+	}
+
+	overloads := []convert.Overload[types.IType]{
+		{Operands: []types.IType{types.Date}},
+		{Operands: []types.IType{types.DateTime}},
+		{Operands: []types.IType{types.Time}},
+	}
+	if operand.GetResultType().Equal(types.Any) {
+		// A null literal matches all three overloads equally, so resolve it as DateTime.
+		overloads = overloads[1:2]
+	}
+	matched, err := convert.OverloadMatch([]model.IExpression{operand}, overloads, v.modelInfo, "DateTimeComponentFrom")
+	if err != nil {
+		return v.badExpression(err.Error(), ctx)
+	}
+	return &model.DateTimeComponentFrom{
+		UnaryExpression: &model.UnaryExpression{
+			Operand:    matched.WrappedOperands[0],
+			Expression: model.ResultType(resultType),
+		},
+		Component: component,
+	}
 }
 
 func (v *visitor) VisitTupleSelectorTerm(ctx *cql.TupleSelectorTermContext) model.IExpression {
