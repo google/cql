@@ -1080,3 +1080,386 @@ func TestDateTimeConstructor_Errors(t *testing.T) {
 		})
 	}
 }
+
+func TestDurationOperators(t *testing.T) {
+	tests := []struct {
+		name       string
+		cql        string
+		wantResult result.Value
+	}{
+		// Duration of Interval tests
+		{
+			name:       "Duration in days of date interval",
+			cql:        "duration in days of Interval[@2012-01-01, @2012-01-31]",
+			wantResult: newOrFatal(t, 30),
+		},
+		{
+			name:       "Duration in months of date interval",
+			cql:        "duration in months of Interval[@2012-01-01, @2012-03-31]",
+			wantResult: newOrFatal(t, 2),
+		},
+		{
+			name:       "Duration in years of date interval",
+			cql:        "duration in years of Interval[@2012-01-01, @2014-12-31]",
+			wantResult: newOrFatal(t, 2),
+		},
+		{
+			name:       "Duration in hours of datetime interval",
+			cql:        "duration in hours of Interval[@2012-01-01T00:00:00, @2012-01-01T12:00:00]",
+			wantResult: newOrFatal(t, 12),
+		},
+		{
+			name:       "Duration in minutes of datetime interval",
+			cql:        "duration in minutes of Interval[@2012-01-01T00:00:00, @2012-01-01T02:30:00]",
+			wantResult: newOrFatal(t, 150),
+		},
+		{
+			name:       "Duration in seconds of datetime interval",
+			cql:        "duration in seconds of Interval[@2012-01-01T00:00:00, @2012-01-01T00:05:30]",
+			wantResult: newOrFatal(t, 330),
+		},
+
+		// Duration Between tests - Date
+		{
+			name:       "Years between dates",
+			cql:        "years between @2005-05-01 and @2010-04-30",
+			wantResult: newOrFatal(t, 4),
+		},
+		{
+			name:       "Years between dates - same year",
+			cql:        "years between @2005-05-01 and @2005-12-31",
+			wantResult: newOrFatal(t, 0),
+		},
+		{
+			name:       "Years between dates - negative",
+			cql:        "years between @2010-05-01 and @2005-04-30",
+			wantResult: newOrFatal(t, -5),
+		},
+		{
+			name:       "Months between dates",
+			cql:        "months between @2014-01-31 and @2014-02-01",
+			wantResult: newOrFatal(t, 0),
+		},
+		{
+			name:       "Months between dates - multiple months",
+			cql:        "months between @2014-01-01 and @2014-06-01",
+			wantResult: newOrFatal(t, 5),
+		},
+		{
+			name:       "Days between dates",
+			cql:        "days between @2012-01-01 and @2012-01-31",
+			wantResult: newOrFatal(t, 30),
+		},
+		{
+			name:       "Days between dates - same day",
+			cql:        "days between @2012-01-01 and @2012-01-01",
+			wantResult: newOrFatal(t, 0),
+		},
+
+		// Duration Between tests - DateTime
+		{
+			name:       "Years between datetimes",
+			cql:        "years between DateTime(2005, 5, 1) and DateTime(2010, 4, 30)",
+			wantResult: newOrFatal(t, 4),
+		},
+		{
+			name:       "Months between datetimes",
+			cql:        "months between DateTime(2014, 1, 31) and DateTime(2014, 2, 1)",
+			wantResult: newOrFatal(t, 0),
+		},
+		{
+			name:       "Days between datetimes",
+			cql:        "days between DateTime(2010, 10, 12, 12, 5) and DateTime(2008, 8, 15, 8, 8)",
+			wantResult: newOrFatal(t, -788),
+		},
+		{
+			name:       "Hours between datetimes",
+			cql:        "hours between DateTime(2000, 4, 1, 12) and DateTime(2000, 4, 1, 20)",
+			wantResult: newOrFatal(t, 8),
+		},
+		{
+			name:       "Minutes between datetimes",
+			cql:        "minutes between DateTime(2005, 12, 10, 5, 16) and DateTime(2005, 12, 10, 5, 25)",
+			wantResult: newOrFatal(t, 9),
+		},
+		{
+			name:       "Seconds between datetimes",
+			cql:        "seconds between DateTime(2000, 10, 10, 10, 5, 45) and DateTime(2000, 10, 10, 10, 5, 50)",
+			wantResult: newOrFatal(t, 5),
+		},
+		{
+			name:       "Milliseconds between datetimes",
+			cql:        "milliseconds between DateTime(2000, 10, 10, 10, 5, 45, 500) and DateTime(2000, 10, 10, 10, 5, 45, 900)",
+			wantResult: newOrFatal(t, 400),
+		},
+
+		// Duration Between with uncertainty (year precision only)
+		{
+			name: "Years between with uncertainty",
+			cql:  "years between DateTime(2005) and DateTime(2010)",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, 4),
+				High:          newOrFatal(t, 5),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Integer},
+			}),
+		},
+
+		// Edge cases
+		{
+			name:       "Duration with null interval",
+			cql:        "duration in days of (null as Interval<Date>)",
+			wantResult: newOrFatal(t, nil),
+		},
+
+		// Weeks
+		{
+			name:       "Weeks between dates",
+			cql:        "weeks between @2012-03-10 and @2012-03-24",
+			wantResult: newOrFatal(t, 2),
+		},
+		{
+			name:       "Weeks between datetimes",
+			cql:        "weeks between DateTime(2012, 3, 10, 22, 5, 9) and DateTime(2012, 3, 24, 7, 19, 33)",
+			wantResult: newOrFatal(t, 1),
+		},
+
+		// Complex interval calculations
+		{
+			name:       "Duration in days of complex interval",
+			cql:        "duration in days of Interval[start of Interval[@2012-01-01, @2012-01-15], end of Interval[@2012-01-10, @2012-01-31]]",
+			wantResult: newOrFatal(t, 30),
+		},
+
+		// Leap year handling
+		{
+			name:       "Duration across leap year",
+			cql:        "days between @2012-02-28 and @2012-03-01",
+			wantResult: newOrFatal(t, 2), // 2012 is a leap year
+		},
+		{
+			name:       "Duration across non-leap year",
+			cql:        "days between @2013-02-28 and @2013-03-01",
+			wantResult: newOrFatal(t, 1), // 2013 is not a leap year
+		},
+
+		// Month boundary handling
+		{
+			name:       "Duration across month boundary",
+			cql:        "days between @2012-01-31 and @2012-02-01",
+			wantResult: newOrFatal(t, 1),
+		},
+		{
+			name:       "Duration in months across year boundary",
+			cql:        "months between @2012-11-01 and @2013-02-01",
+			wantResult: newOrFatal(t, 3),
+		},
+
+		// Year boundary handling
+		{
+			name:       "Duration across year boundary",
+			cql:        "days between @2012-12-31 and @2013-01-01",
+			wantResult: newOrFatal(t, 1),
+		},
+		{
+			name:       "Duration in years across multiple years",
+			cql:        "years between @2010-01-01 and @2015-01-01",
+			wantResult: newOrFatal(t, 5),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newFHIRParser(t)
+			parsedLibs, err := p.Libraries(context.Background(), wrapInLib(t, tc.cql), parser.Config{})
+			if err != nil {
+				t.Fatalf("Parse returned unexpected error: %v", err)
+			}
+
+			results, err := interpreter.Eval(context.Background(), parsedLibs, defaultInterpreterConfig(t, p))
+			if err != nil {
+				t.Fatalf("Eval returned unexpected error: %v", err)
+			}
+
+			gotResult := getTESTRESULTWithSources(t, results)
+			if diff := cmp.Diff(tc.wantResult, gotResult, protocmp.Transform()); diff != "" {
+				t.Errorf("Eval diff (-want +got)\n%v", diff)
+			}
+		})
+	}
+}
+
+func TestDurationBetweenWithTimezones(t *testing.T) {
+	tests := []struct {
+		name       string
+		cql        string
+		wantResult result.Value
+	}{
+		{
+			name:       "Hours between with timezone offset",
+			cql:        "hours between @2017-03-12T01:00:00-07:00 and @2017-03-12T03:00:00-06:00",
+			wantResult: newOrFatal(t, 1),
+		},
+		{
+			name:       "Minutes between with timezone offset",
+			cql:        "minutes between @2017-11-05T01:30:00-06:00 and @2017-11-05T01:15:00-07:00",
+			wantResult: newOrFatal(t, 45),
+		},
+		{
+			name:       "Days between with timezone offset",
+			cql:        "days between @2017-03-12T00:00:00-07:00 and @2017-03-13T00:00:00-06:00",
+			wantResult: newOrFatal(t, 0),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newFHIRParser(t)
+			parsedLibs, err := p.Libraries(context.Background(), wrapInLib(t, tc.cql), parser.Config{})
+			if err != nil {
+				t.Fatalf("Parse returned unexpected error: %v", err)
+			}
+
+			results, err := interpreter.Eval(context.Background(), parsedLibs, defaultInterpreterConfig(t, p))
+			if err != nil {
+				t.Fatalf("Eval returned unexpected error: %v", err)
+			}
+
+			gotResult := getTESTRESULTWithSources(t, results)
+			if diff := cmp.Diff(tc.wantResult, gotResult, protocmp.Transform()); diff != "" {
+				t.Errorf("Eval diff (-want +got)\n%v", diff)
+			}
+		})
+	}
+}
+
+func TestDurationCountsWholePeriods(t *testing.T) {
+	tests := []struct {
+		name       string
+		cql        string
+		wantResult result.Value
+	}{
+		// Difference counts boundaries crossed and must not change with duration.
+		{
+			name:       "Difference in years crosses one boundary",
+			cql:        "difference in years between @2014-12-31 and @2015-01-01",
+			wantResult: newOrFatal(t, 1),
+		},
+		{
+			name:       "Difference in months crosses one boundary",
+			cql:        "difference in months between @2014-01-31 and @2014-02-01",
+			wantResult: newOrFatal(t, 1),
+		},
+		{
+			name:       "Difference in years between datetimes crosses one boundary",
+			cql:        "difference in years between DateTime(2014, 12, 31) and DateTime(2015, 1, 1)",
+			wantResult: newOrFatal(t, 1),
+		},
+		{
+			name:       "Years between dates one day apart",
+			cql:        "years between @2014-12-31 and @2015-01-01",
+			wantResult: newOrFatal(t, 0),
+		},
+		{
+			name:       "Months between negative truncates toward zero",
+			cql:        "months between @2014-03-05 and @2014-02-04",
+			wantResult: newOrFatal(t, -1),
+		},
+		{
+			name:       "Months between negative from month end",
+			cql:        "months between @2014-03-31 and @2014-02-28",
+			wantResult: newOrFatal(t, -1),
+		},
+		{
+			name:       "Years between negative truncates toward zero",
+			cql:        "years between @2014-03-05 and @2013-03-04",
+			wantResult: newOrFatal(t, -1),
+		},
+		{
+			name:       "Years between negative from leap day",
+			cql:        "years between @2016-02-29 and @2015-02-28",
+			wantResult: newOrFatal(t, -1),
+		},
+		{
+			name:       "Weeks between dates two days apart across Sunday",
+			cql:        "weeks between @2014-01-04 and @2014-01-06",
+			wantResult: newOrFatal(t, 0),
+		},
+		{
+			name:       "Weeks between dates six days apart",
+			cql:        "weeks between @2014-01-07 and @2014-01-13",
+			wantResult: newOrFatal(t, 0),
+		},
+		{
+			name:       "Weeks between negative",
+			cql:        "weeks between @2014-01-14 and @2014-01-01",
+			wantResult: newOrFatal(t, -1),
+		},
+		{
+			name:       "Days between datetimes across midnight",
+			cql:        "days between @2014-01-01T23:00:00.000+00:00 and @2014-01-02T01:00:00.000+00:00",
+			wantResult: newOrFatal(t, 0),
+		},
+		{
+			name:       "Days between datetimes 47 hours apart",
+			cql:        "days between @2014-01-01T01:00:00.000+00:00 and @2014-01-03T00:00:00.000+00:00",
+			wantResult: newOrFatal(t, 1),
+		},
+		{
+			name:       "Duration in days of interval across midnight",
+			cql:        "duration in days of Interval[@2014-01-01T23:00:00.000+00:00, @2014-01-02T01:00:00.000+00:00]",
+			wantResult: newOrFatal(t, 0),
+		},
+		{
+			name:       "Hours between second precision datetimes is certain",
+			cql:        "hours between @2014-01-01T00:00:00+00:00 and @2014-01-01T05:00:00+00:00",
+			wantResult: newOrFatal(t, 5),
+		},
+		{
+			name:       "Minutes between second precision datetimes is certain",
+			cql:        "minutes between DateTime(2014, 1, 1, 0, 0) and DateTime(2014, 1, 1, 0, 5, 0)",
+			wantResult: newOrFatal(t, 5),
+		},
+		{
+			name: "Duration in days of interval with coarse end is uncertain",
+			cql:  "duration in days of Interval[DateTime(2014, 1, 15), DateTime(2014, 2)]",
+			wantResult: newOrFatal(t, result.Interval{
+				Low:           newOrFatal(t, 16),
+				High:          newOrFatal(t, 44),
+				LowInclusive:  true,
+				HighInclusive: true,
+				StaticType:    &types.Interval{PointType: types.Integer},
+			}),
+		},
+		{
+			name:       "Days between dates far apart does not saturate",
+			cql:        "days between @2012-01-01 and @9999-12-31",
+			wantResult: newOrFatal(t, 2917556),
+		},
+		{
+			name:       "Duration in weeks of date interval",
+			cql:        "duration in weeks of Interval[@2012-01-01, @2012-01-31]",
+			wantResult: newOrFatal(t, 4),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newFHIRParser(t)
+			parsedLibs, err := p.Libraries(context.Background(), wrapInLib(t, tc.cql), parser.Config{})
+			if err != nil {
+				t.Fatalf("Parse returned unexpected error: %v", err)
+			}
+
+			results, err := interpreter.Eval(context.Background(), parsedLibs, defaultInterpreterConfig(t, p))
+			if err != nil {
+				t.Fatalf("Eval returned unexpected error: %v", err)
+			}
+
+			if diff := cmp.Diff(tc.wantResult, getTESTRESULT(t, results), protocmp.Transform()); diff != "" {
+				t.Errorf("Eval diff (-want +got)\n%v", diff)
+			}
+		})
+	}
+}
