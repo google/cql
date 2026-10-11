@@ -1102,6 +1102,61 @@ func buildLibrary(t *testing.T, r *Resolver[model.IExpression, model.IExpression
 	}
 }
 
+func TestFunctionScopeHidesCallerAliases(t *testing.T) {
+	r := NewResolver[string, string]()
+	r.SetCurrentUnnamed()
+	r.EnterScope()
+	if err := r.Alias("M", "outer"); err != nil {
+		t.Fatalf("Alias(M) unexpected err: %v", err)
+	}
+
+	r.EnterFunctionScope()
+	if _, err := r.ResolveLocal("M"); err == nil {
+		t.Errorf("ResolveLocal(M) inside function scope expected error got success")
+	}
+	// The function body may declare an alias with the same name as the caller's alias.
+	if err := r.Alias("M", "inner"); err != nil {
+		t.Fatalf("Alias(M) inside function scope unexpected err: %v", err)
+	}
+	got, err := r.ResolveLocal("M")
+	if err != nil {
+		t.Fatalf("ResolveLocal(M) inside function scope unexpected err: %v", err)
+	}
+	if got != "inner" {
+		t.Errorf("ResolveLocal(M) inside function scope = %v, want %v", got, "inner")
+	}
+	r.ExitFunctionScope()
+
+	got, err = r.ResolveLocal("M")
+	if err != nil {
+		t.Fatalf("ResolveLocal(M) after function scope unexpected err: %v", err)
+	}
+	if got != "outer" {
+		t.Errorf("ResolveLocal(M) after function scope = %v, want %v", got, "outer")
+	}
+}
+
+func TestFunctionScopeAliasesRemovedOnExit(t *testing.T) {
+	r := NewResolver[string, string]()
+	r.SetCurrentUnnamed()
+	r.EnterScope()
+
+	r.EnterFunctionScope()
+	if err := r.Alias("A", "inner"); err != nil {
+		t.Fatalf("Alias(A) unexpected err: %v", err)
+	}
+	r.ExitFunctionScope()
+
+	wantError := "could not resolve the local reference"
+	_, gotError := r.ResolveLocal("A")
+	if gotError == nil {
+		t.Fatalf("ResolveLocal(A) expected error got success")
+	}
+	if !strings.Contains(gotError.Error(), wantError) {
+		t.Errorf("Returned error (%s) did not contain (%s)", gotError.Error(), wantError)
+	}
+}
+
 func newFHIRModelInfo(t *testing.T) *modelinfo.ModelInfos {
 	t.Helper()
 	fhirMIBytes, err := embeddata.ModelInfos.ReadFile("third_party/cqframework/fhir-modelinfo-4.0.1.xml")

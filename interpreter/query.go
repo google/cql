@@ -53,8 +53,7 @@ type alias struct {
 }
 
 func (i *interpreter) evalQuery(q *model.Query) (result.Value, error) {
-	// The top level scope holds let clauses. Each query iteration defines a nested scope for the
-	// source and relationship aliases.
+	// Each query iteration defines a nested scope for its source, let and relationship aliases.
 	i.refs.EnterScope()
 	defer i.refs.ExitScope()
 
@@ -63,11 +62,9 @@ func (i *interpreter) evalQuery(q *model.Query) (result.Value, error) {
 		return result.Value{}, err
 	}
 
-	sourceObj, err := i.letClause(q.Let)
-	if err != nil {
+	if err := i.letClause(iters, q.Let); err != nil {
 		return result.Value{}, err
 	}
-	sourceObjs = append(sourceObjs, sourceObj...)
 
 	for _, relationship := range q.Relationship {
 		var err error
@@ -103,11 +100,10 @@ func (i *interpreter) evalQuery(q *model.Query) (result.Value, error) {
 
 	if q.Return == nil && q.Aggregate == nil {
 		if len(q.Source) == 1 {
-			// If there is no return clause and this was a single source query, unpack the alias.
+			// If there is no return clause and this was a single source query, unpack the alias. The
+			// iteration also holds the let values, so take only the source alias.
 			for _, iter := range iters {
-				for _, alias := range iter {
-					finalVals = append(finalVals, alias.obj)
-				}
+				finalVals = append(finalVals, iter[q.Source[0].Alias].obj)
 			}
 		} else {
 			return result.Value{}, errors.New("internal error - multi-source queries must have a return clause, the parser should insert a default one if the user did not write one")
@@ -207,21 +203,39 @@ func cartesianProduct(aliases [][]alias) []iteration {
 	return cartIters
 }
 
-func (i *interpreter) letClause(m []*model.LetClause) ([]result.Value, error) {
-	sourceObjs := make([]result.Value, 0, len(m))
-	for _, letClause := range m {
-		obj, err := i.evalExpression(letClause.Expression)
-		if err != nil {
-			return nil, err
-		}
-		sourceObjs = append(sourceObjs, obj)
-
-		if err := i.refs.Alias(letClause.Identifier, obj); err != nil {
-			return nil, err
+// letClause evaluates the let clauses once per iteration, after the source aliases are defined, and
+// stores each value in the iteration so every later clause sees it as an alias.
+func (i *interpreter) letClause(iters []iteration, lets []*model.LetClause) error {
+	if len(lets) == 0 {
+		return nil
+	}
+	for _, iter := range iters {
+		if err := i.evalLetsForIteration(iter, lets); err != nil {
+			return err
 		}
 	}
+	return nil
+}
 
-	return sourceObjs, nil
+func (i *interpreter) evalLetsForIteration(iter iteration, lets []*model.LetClause) error {
+	i.refs.EnterScope()
+	defer i.refs.ExitScope()
+	for _, a := range iter {
+		if err := i.refs.Alias(a.alias, a.obj); err != nil {
+			return err
+		}
+	}
+	for _, l := range lets {
+		obj, err := i.evalExpression(l.Expression)
+		if err != nil {
+			return err
+		}
+		if err := i.refs.Alias(l.Identifier, obj); err != nil {
+			return err
+		}
+		iter[l.Identifier] = alias{alias: l.Identifier, obj: obj}
+	}
+	return nil
 }
 
 func (i *interpreter) relationshipClause(iters []iteration, m model.IRelationshipClause) ([]iteration, result.Value, error) {
@@ -490,16 +504,13 @@ func compareNumeralInt[t float64 | int64 | int32](left, right t) int {
 	}
 }
 
-func (i *interpreter) dateTimeOrError(v result.Value) (result.Value, error) {
-	switch sr := v.GolangValue().(type) {
-	case result.DateTime:
-		return v, nil
-	case result.Named:
-		if sr.RuntimeType.Equal(&types.Named{TypeName: "FHIR.dateTime"}) {
-			return i.protoProperty(sr, "value", types.DateTime)
-		}
+// unwrapFHIRDateTime returns the System.DateTime held by a FHIR.dateTime, and any other value
+// unchanged.
+func (i *interpreter) unwrapFHIRDateTime(v result.Value) (result.Value, error) {
+	if sr, ok := v.GolangValue().(result.Named); ok && sr.RuntimeType.Equal(&types.Named{TypeName: "FHIR.dateTime"}) {
+		return i.protoProperty(sr, "value", types.DateTime)
 	}
-	return result.Value{}, fmt.Errorf("sorting only currently supported on DateTime columns")
+	return v, nil
 }
 
 // getSortValue returns the value to be used for the comparison-based sort. This
@@ -529,7 +540,7 @@ func (i *interpreter) getSortValue(it model.ISortByItem, v result.Value) (result
 		return result.Value{}, fmt.Errorf("internal error - unsupported sort by item type: %T", iv)
 	}
 
-	return i.dateTimeOrError(rv)
+	return i.unwrapFHIRDateTime(rv)
 }
 
 func (i *interpreter) sortByColumnOrExpression(objs []result.Value, sbis []model.ISortByItem) error {
@@ -539,27 +550,82 @@ func (i *interpreter) sortByColumnOrExpression(objs []result.Value, sbis []model
 			ap, err := i.getSortValue(sortItem, a)
 			if err != nil {
 				sortErr = err
-				continue
+				return 0 // Return 0 to indicate equal, which preserves original order
 			}
 			bp, err := i.getSortValue(sortItem, b)
 			if err != nil {
 				sortErr = err
-				continue
+				return 0 // Return 0 to indicate equal, which preserves original order
 			}
-			av := ap.GolangValue().(result.DateTime).Date
-			bv := bp.GolangValue().(result.DateTime).Date
 
-			// In the future when we have an implementation of dateTime comparison without precision we should swap to using that.
-			// TODO(b/308012659): Implement dateTime comparison that doesn't take a precision.
-			if av.Equal(bv) {
-				continue
-			} else if sortItem.SortDirection() == model.DESCENDING {
-				return bv.Compare(av)
+			c, err := compareSortValues(ap, bp)
+			if err != nil {
+				sortErr = err
+				return 0
 			}
-			return av.Compare(bv)
+			if c == 0 {
+				continue
+			}
+			if sortItem.SortDirection() == model.DESCENDING {
+				return -c
+			}
+			return c
 		}
 		// All columns evaluated to equal so this sort is undefined.
 		return 0
 	})
 	return sortErr
+}
+
+// compareSortValues orders two sort values of the same type. Null sorts before any other value.
+func compareSortValues(a, b result.Value) (int, error) {
+	switch {
+	case result.IsNull(a) && result.IsNull(b):
+		return 0, nil
+	case result.IsNull(a):
+		return -1, nil
+	case result.IsNull(b):
+		return 1, nil
+	}
+	switch a.RuntimeType() {
+	case types.DateTime:
+		// In the future when we have an implementation of dateTime comparison without precision we should swap to using that.
+		// TODO(b/308012659): Implement dateTime comparison that doesn't take a precision.
+		av, bv, err := applyToValues(a, b, result.ToDateTime)
+		if err != nil {
+			return 0, err
+		}
+		return av.Date.Compare(bv.Date), nil
+	case types.Date:
+		av, bv, err := applyToValues(a, b, result.ToDate)
+		if err != nil {
+			return 0, err
+		}
+		return av.Date.Compare(bv.Date), nil
+	case types.Integer:
+		av, bv, err := applyToValues(a, b, result.ToInt32)
+		if err != nil {
+			return 0, err
+		}
+		return compareNumeralInt(av, bv), nil
+	case types.Long:
+		av, bv, err := applyToValues(a, b, result.ToInt64)
+		if err != nil {
+			return 0, err
+		}
+		return compareNumeralInt(av, bv), nil
+	case types.Decimal:
+		av, bv, err := applyToValues(a, b, result.ToFloat64)
+		if err != nil {
+			return 0, err
+		}
+		return compareNumeralInt(av, bv), nil
+	case types.String:
+		av, bv, err := applyToValues(a, b, result.ToString)
+		if err != nil {
+			return 0, err
+		}
+		return strings.Compare(av, bv), nil
+	}
+	return 0, fmt.Errorf("sort column of a query must evaluate to a Date, DateTime, Integer, Decimal, Long, or String, instead got %v", a.RuntimeType())
 }
