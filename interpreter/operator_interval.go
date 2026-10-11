@@ -15,6 +15,7 @@
 package interpreter
 
 import (
+	"cmp"
 	"fmt"
 	"time"
 
@@ -640,4 +641,110 @@ func evalWidthInterval(m model.IUnaryExpression, intervalObj result.Value) (resu
 		return result.New(result.Quantity{Value: endVal.Value - convertedStartVal, Unit: endVal.Unit})
 	}
 	return result.Value{}, fmt.Errorf("internal error - unsupported point type in evalWidthInterval: %v", start.RuntimeType())
+}
+
+// ProperlyIncludedIn(left Interval<T>, right Interval<T>) Boolean
+// https://cql.hl7.org/09-b-cqlreference.html#properly-included-in-1
+func (i *interpreter) evalProperlyIncludedInInterval(b model.IBinaryExpression, lObj, rObj result.Value) (result.Value, error) {
+	if result.IsNull(lObj) || result.IsNull(rObj) {
+		return result.New(nil)
+	}
+	if m, ok := b.(*model.ProperlyIncludedIn); ok && m.Precision != model.UNSETDATETIMEPRECISION {
+		return result.Value{}, fmt.Errorf("internal error - properly included in does not yet support precision")
+	}
+
+	// start and end handle null inclusivity and open boundaries, so every bound below is closed and
+	// a null bound is unknown.
+	leftStart, leftEnd, err := startAndEnd(lObj, &i.evaluationTimestamp)
+	if err != nil {
+		return result.Value{}, err
+	}
+	rightStart, rightEnd, err := startAndEnd(rObj, &i.evaluationTimestamp)
+	if err != nil {
+		return result.Value{}, err
+	}
+
+	startComp, err := compareIntervalPoints(leftStart, rightStart)
+	if err != nil {
+		return result.Value{}, err
+	}
+	endComp, err := compareIntervalPoints(leftEnd, rightEnd)
+	if err != nil {
+		return result.Value{}, err
+	}
+	if startComp == leftBeforeRight || endComp == leftAfterRight {
+		return result.New(false)
+	}
+
+	// An unknown start is at most the left end and an unknown end is at least the left start, so
+	// Interval(null, 1] properly included in Interval[5, null) is still false.
+	if result.IsNull(leftStart) {
+		c, err := compareIntervalPoints(leftEnd, rightStart)
+		if err != nil {
+			return result.Value{}, err
+		}
+		if c == leftBeforeRight {
+			return result.New(false)
+		}
+	}
+	if result.IsNull(leftEnd) {
+		c, err := compareIntervalPoints(leftStart, rightEnd)
+		if err != nil {
+			return result.Value{}, err
+		}
+		if c == leftAfterRight {
+			return result.New(false)
+		}
+	}
+
+	startKnown := startComp == leftEqualRight || startComp == leftAfterRight
+	endKnown := endComp == leftEqualRight || endComp == leftBeforeRight
+	if !startKnown || !endKnown {
+		return result.New(nil)
+	}
+	return result.New(startComp == leftAfterRight || endComp == leftBeforeRight)
+}
+
+// compareIntervalPoints compares two interval points of the same point type. It returns
+// comparedToNull if either point is null or if Quantity units cannot be converted.
+func compareIntervalPoints(l, r result.Value) (comparison, error) {
+	if result.IsNull(l) || result.IsNull(r) {
+		return comparedToNull, nil
+	}
+	switch l.RuntimeType() {
+	case types.Integer:
+		return compareValues(l, r, result.ToInt32)
+	case types.Long:
+		return compareValues(l, r, result.ToInt64)
+	case types.Decimal:
+		return compareValues(l, r, result.ToFloat64)
+	case types.Quantity:
+		lq, rq, err := applyToValues(l, r, result.ToQuantity)
+		if err != nil {
+			return unsetComparison, err
+		}
+		if lq.Unit == rq.Unit {
+			return toComparison(cmp.Compare(lq.Value, rq.Value)), nil
+		}
+		converted, err := ucum.ConvertUnit(lq.Value, string(lq.Unit), string(rq.Unit))
+		if err != nil {
+			return comparedToNull, nil
+		}
+		return toComparison(cmp.Compare(converted, rq.Value)), nil
+	case types.Date, types.DateTime, types.Time:
+		ldt, rdt, err := applyToValues(l, r, result.ToDateTime)
+		if err != nil {
+			return unsetComparison, err
+		}
+		return compareDateTime(ldt, rdt)
+	}
+	return unsetComparison, fmt.Errorf("internal error - unsupported point type in compareIntervalPoints: %v", l.RuntimeType())
+}
+
+func compareValues[t cmp.Ordered](l, r result.Value, fn func(result.Value) (t, error)) (comparison, error) {
+	lv, rv, err := applyToValues(l, r, fn)
+	if err != nil {
+		return unsetComparison, err
+	}
+	return toComparison(cmp.Compare(lv, rv)), nil
 }

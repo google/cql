@@ -235,7 +235,6 @@ func XMLTestFileExclusionDefinitions() map[string]XMLTestFileExclusions {
 				"ProperContains",
 				"ProperIn",
 				"ProperlyIncludes",
-				"ProperlyIncludedIn",
 				"Starts",
 				"Union",
 			},
@@ -311,6 +310,7 @@ func XMLTestFileExclusionDefinitions() map[string]XMLTestFileExclusions {
 				// TODO: b/342064453 - Ambiguous match.
 				"TestEqualNull",
 				"TestInNullBoundaries",
+				"IntegerIntervalProperlyIncludedInNullBoundaries",
 			},
 		},
 		"CqlListOperatorsTest.xml": {
