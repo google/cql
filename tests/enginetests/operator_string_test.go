@@ -569,9 +569,24 @@ func TestCombine(t *testing.T) {
 			wantResult: newOrFatal(t, "ABC"),
 		},
 		{
+			name:       "Combine separates only non-null elements",
+			cql:        "Combine({null as String, 'A', null, 'B', null}, ':')",
+			wantResult: newOrFatal(t, "A:B"),
+		},
+		{
+			name:       "Combine preserves empty strings and skips nulls",
+			cql:        "Combine({'', null, '', null}, ':')",
+			wantResult: newOrFatal(t, ":"),
+		},
+		{
+			name:       "Combine a single empty string with nulls is empty",
+			cql:        "Combine({'', null}, ':')",
+			wantResult: newOrFatal(t, ""),
+		},
+		{
 			name:       "Combine with list of nulls",
 			cql:        "Combine({null as String, null as String})",
-			wantResult: newOrFatal(t, ""),
+			wantResult: newOrFatal(t, nil),
 		},
 	}
 	for _, tc := range tests {

@@ -202,7 +202,8 @@ func (i *interpreter) evalCombine(m model.INaryExpression, operands []result.Val
 	}
 
 	resultBuilder := strings.Builder{}
-	for idx, str := range strList {
+	hasValue := false
+	for _, str := range strList {
 		if result.IsNull(str) {
 			continue
 		}
@@ -210,12 +211,14 @@ func (i *interpreter) evalCombine(m model.INaryExpression, operands []result.Val
 		if err != nil {
 			return result.Value{}, err
 		}
-		resultBuilder.WriteString(s)
-
-		// Write the separator unless we are on the last element.
-		if idx < len(strList)-1 {
+		if hasValue {
 			resultBuilder.WriteString(sep)
 		}
+		resultBuilder.WriteString(s)
+		hasValue = true
+	}
+	if !hasValue {
+		return result.New(nil)
 	}
 	return result.New(resultBuilder.String())
 }
