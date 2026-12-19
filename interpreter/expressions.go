@@ -112,6 +112,11 @@ func (i *interpreter) evalMessage(m *model.Message) (result.Value, error) {
 		return result.Value{}, err
 	}
 
+	// A null condition is treated as false, so the source is returned without a message.
+	if result.IsNull(cond) {
+		return source, nil
+	}
+
 	// Whether or not to emit the message value
 	condVal, err := result.ToBool(cond)
 	if err != nil {
@@ -126,9 +131,13 @@ func (i *interpreter) evalMessage(m *model.Message) (result.Value, error) {
 	if err != nil {
 		return result.Value{}, err
 	}
-	messageType, err := result.ToString(t)
-	if err != nil {
-		return result.Value{}, err
+	// If no severity is supplied, a default severity of Message is assumed.
+	messageType := "Message"
+	if !result.IsNull(t) {
+		messageType, err = result.ToString(t)
+		if err != nil {
+			return result.Value{}, err
+		}
 	}
 	severity, err := messageSeverity(messageType)
 	if err != nil {

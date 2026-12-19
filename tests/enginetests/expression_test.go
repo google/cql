@@ -58,6 +58,16 @@ func TestExpressions(t *testing.T) {
 			cql:        "Message(1.2, false, 'Code 100', 'Severity', 'Test Message')",
 			wantResult: newOrFatal(t, 1.2),
 		},
+		{
+			name:       "Message with null condition returns source value",
+			cql:        "Message(1, null as Boolean, 'Code 100', 'Error', 'Test Message')",
+			wantResult: newOrFatal(t, int32(1)),
+		},
+		{
+			name:       "Message with null severity defaults to Message",
+			cql:        "Message(1, true, 'Code 100', null as String, 'Test Message')",
+			wantResult: newOrFatal(t, int32(1)),
+		},
 	}
 
 	for _, tc := range tests {
