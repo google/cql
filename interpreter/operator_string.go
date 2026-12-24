@@ -236,8 +236,13 @@ func (i *interpreter) evalIndexerString(m model.IBinaryExpression, lObj, rObj re
 	if err != nil {
 		return result.Value{}, err
 	}
+	// A string has at least as many bytes as characters, so rule out indexes
+	// that are out of range before converting it to runes.
+	if idx < 0 || int(idx) >= len(str) {
+		return result.New(nil)
+	}
 	runes := []rune(str)
-	if idx < 0 || idx >= int32(len(runes)) {
+	if int(idx) >= len(runes) {
 		return result.New(nil)
 	}
 	return result.New(string(runes[idx]))
