@@ -651,6 +651,21 @@ func TestIndexerString(t *testing.T) {
 			cql:        "'abc'[null as Integer]",
 			wantResult: newOrFatal(t, nil),
 		},
+		{
+			name:       "Indexer on non-ASCII string",
+			cql:        "'éé'[1]",
+			wantResult: newOrFatal(t, "é"),
+		},
+		{
+			name:       "Indexer with index equal to length of non-ASCII string",
+			cql:        "'éé'[2]",
+			wantResult: newOrFatal(t, nil),
+		},
+		{
+			name:       "Indexer with index too large for non-ASCII string",
+			cql:        "'éé'[3]",
+			wantResult: newOrFatal(t, nil),
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -786,6 +801,21 @@ func TestLengthString(t *testing.T) {
 			cql:        "Length('')",
 			wantResult: newOrFatal(t, 0),
 		},
+		{
+			name:       "LengthNonASCII",
+			cql:        "Length('é')",
+			wantResult: newOrFatal(t, 1),
+		},
+		{
+			name:       "LengthNonASCIIMixed",
+			cql:        "Length('µg')",
+			wantResult: newOrFatal(t, 2),
+		},
+		{
+			name:       "LengthUnicode",
+			cql:        "Length('😊😊😊')",
+			wantResult: newOrFatal(t, 3),
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -864,6 +894,21 @@ func TestLastPositionOf(t *testing.T) {
 			name:       "LastPositionOfEmptyRight",
 			cql:        "LastPositionOf('A','')",
 			wantResult: newOrFatal(t, -1),
+		},
+		{
+			name:       "LastPositionOfNonASCII",
+			cql:        "LastPositionOf('g', 'µg')",
+			wantResult: newOrFatal(t, 1),
+		},
+		{
+			name:       "LastPositionOfNonASCIIPattern",
+			cql:        "LastPositionOf('é', 'éé')",
+			wantResult: newOrFatal(t, 1),
+		},
+		{
+			name:       "LastPositionOfNonASCIIEmptyLeft",
+			cql:        "LastPositionOf('', 'µg')",
+			wantResult: newOrFatal(t, 2),
 		},
 	}
 	for _, tc := range tests {
@@ -1198,6 +1243,21 @@ func TestPositionOf(t *testing.T) {
 			name:       "PositionOfRightEmpty",
 			cql:        "PositionOf('B', '')",
 			wantResult: newOrFatal(t, -1),
+		},
+		{
+			name:       "PositionOfNonASCII",
+			cql:        "PositionOf('g', 'µg')",
+			wantResult: newOrFatal(t, 1),
+		},
+		{
+			name:       "PositionOfNonASCIIPattern",
+			cql:        "PositionOf('ß', 'Größe')",
+			wantResult: newOrFatal(t, 3),
+		},
+		{
+			name:       "PositionOfNonASCIIWithSubstring",
+			cql:        "Substring('µg/kg', PositionOf('/', 'µg/kg'))",
+			wantResult: newOrFatal(t, "/kg"),
 		},
 	}
 	for _, tc := range tests {

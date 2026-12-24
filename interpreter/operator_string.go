@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/cql/internal/datehelpers"
 	"github.com/google/cql/model"
@@ -235,10 +236,16 @@ func (i *interpreter) evalIndexerString(m model.IBinaryExpression, lObj, rObj re
 	if err != nil {
 		return result.Value{}, err
 	}
-	if idx < 0 || idx >= int32(len(str)) {
+	// A string has at least as many bytes as characters, so rule out indexes
+	// that are out of range before converting it to runes.
+	if idx < 0 || int(idx) >= len(str) {
 		return result.New(nil)
 	}
-	return result.New(string([]rune(str)[idx]))
+	runes := []rune(str)
+	if int(idx) >= len(runes) {
+		return result.New(nil)
+	}
+	return result.New(string(runes[idx]))
 }
 
 // convert a quantity value to a string
@@ -281,7 +288,7 @@ func evalLastPositionOf(m model.IBinaryExpression, lObj, rObj result.Value) (res
 	if err != nil {
 		return result.Value{}, err
 	}
-	return result.New(strings.LastIndex(argument, pattern))
+	return result.New(runeOffset(argument, strings.LastIndex(argument, pattern)))
 }
 
 // Length(argument String) Integer
@@ -295,7 +302,7 @@ func evalLengthString(m model.IUnaryExpression, stringObj result.Value) (result.
 		return result.Value{}, err
 	}
 
-	return result.New(int32(len(string)))
+	return result.New(int32(utf8.RuneCountInString(string)))
 }
 
 // Upper(argument String) String
@@ -338,7 +345,17 @@ func evalPositionOf(m model.IBinaryExpression, lObj, rObj result.Value) (result.
 	if err != nil {
 		return result.Value{}, err
 	}
-	return result.New(strings.Index(argument, pattern))
+	return result.New(runeOffset(argument, strings.Index(argument, pattern)))
+}
+
+// runeOffset converts byteOffset, a byte offset into s returned by strings.Index or
+// strings.LastIndex, to the number of characters (runes) before it, the unit that Length,
+// Substring and the Indexer use. A negative byteOffset (pattern not found) is returned as is.
+func runeOffset(s string, byteOffset int) int {
+	if byteOffset < 0 {
+		return byteOffset
+	}
+	return utf8.RuneCountInString(s[:byteOffset])
 }
 
 // StartsWith(argument String, prefix String) Boolean
